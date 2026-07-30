@@ -1,0 +1,10 @@
+# Environment file — contains configuration, never committed
+srcs/.env
+
+# Docker secrets — passwords live here, never committed
+secrets/*
+!secrets/*.example
+!secrets/.gitkeep
+
+# macOS
+.DS_Store

@@ -1,0 +1,20 @@
+[mysqld]
+user                    = mysql
+pid-file                = /run/mysqld/mysqld.pid
+socket                  = /run/mysqld/mysqld.sock
+basedir                 = /usr
+datadir                 = /var/lib/mysql
+tmpdir                  = /tmp
+lc-messages-dir         = /usr/share/mysql
+
+# Listen on the docker network so the wordpress container can reach us.
+bind-address            = 0.0.0.0
+port                    = 3306
+skip-name-resolve
+
+character-set-server    = utf8mb4
+collation-server        = utf8mb4_general_ci
+
+[client]
+socket                  = /run/mysqld/mysqld.sock
+default-character-set   = utf8mb4
