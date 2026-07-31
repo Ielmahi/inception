@@ -1,41 +1,42 @@
 #!/bin/sh
-# Initialise MariaDB on first boot, then hand PID 1 to mysqld.
 set -eu
 
-DB_PASSWORD="$(cat /run/secrets/db_password)"
-DB_ROOT_PASSWORD="$(cat /run/secrets/db_root_password)"
+# Prepare the folders used by MariaDB. This is done here and not in the
+# Dockerfile because /var/lib/mysql is a volume: the mount hides anything the
+# image wrote there, and the host directory arrives owned by the host user.
+mkdir -p /run/mysqld
+chown -R mysql:mysql /run/mysqld /var/lib/mysql
 
-# The data directory is a named volume: it survives restarts, so only
-# bootstrap when it is genuinely empty.
+# Initialize MariaDB only on the first start.
 if [ ! -d /var/lib/mysql/mysql ]; then
-	echo "[mariadb] empty data directory, initialising..."
-	mysql_install_db --user=mysql --datadir=/var/lib/mysql --skip-test-db >/dev/null
+	mariadb-install-db --user=mysql --skip-test-db
 
-	cat > /tmp/bootstrap.sql <<-EOSQL
-		USE mysql;
-		FLUSH PRIVILEGES;
+	# Start MariaDB temporarily without network access.
+	mariadbd --user=mysql --skip-networking &
 
-		ALTER USER 'root'@'localhost' IDENTIFIED BY '${DB_ROOT_PASSWORD}';
-		DELETE FROM mysql.global_priv WHERE User='';
-		DROP DATABASE IF EXISTS test;
+	# Wait until MariaDB is ready, but give up rather than hang forever.
+	i=0
+	until mariadb-admin ping --silent; do
+		i=$((i + 1))
+		if [ "$i" -ge 30 ]; then
+			echo "[mariadb] temporary server never came up" >&2
+			exit 1
+		fi
+		sleep 1
+	done
 
-		CREATE DATABASE IF NOT EXISTS \`${MYSQL_DATABASE}\`
-			CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
-
-		CREATE USER IF NOT EXISTS '${MYSQL_USER}'@'%' IDENTIFIED BY '${DB_PASSWORD}';
+	# Create the database and users using values from .env.
+	mariadb <<-EOF
+		CREATE DATABASE \`${MYSQL_DATABASE}\`;
+		CREATE USER '${MYSQL_USER}'@'%' IDENTIFIED BY '${MYSQL_PASSWORD}';
 		GRANT ALL PRIVILEGES ON \`${MYSQL_DATABASE}\`.* TO '${MYSQL_USER}'@'%';
-
+		ALTER USER 'root'@'localhost' IDENTIFIED BY '${MYSQL_ROOT_PASSWORD}';
 		FLUSH PRIVILEGES;
-	EOSQL
+	EOF
 
-	# --bootstrap runs the SQL in a temporary single-user server and exits.
-	mysqld --user=mysql --bootstrap < /tmp/bootstrap.sql
-	rm -f /tmp/bootstrap.sql
-	echo "[mariadb] initialisation done."
-else
-	echo "[mariadb] existing data directory found, skipping initialisation."
+	# Stop the temporary MariaDB server.
+	mariadb-admin -uroot -p"$MYSQL_ROOT_PASSWORD" shutdown
 fi
 
-# exec: mysqld replaces this script and becomes PID 1, so it receives
-# SIGTERM from `docker stop` directly and shuts down cleanly.
-exec mysqld --user=mysql
+# Start MariaDB normally.
+exec mariadbd --user=mysql

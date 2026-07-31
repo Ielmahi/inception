@@ -1,77 +1,61 @@
 # User documentation
 
-For someone who wants to run this stack and use the website, not modify it.
-
 ## What the stack provides
 
-Three services running in three containers:
+| Service     | Job                                                            |
+| ----------- | -------------------------------------------------------------- |
+| `nginx`     | The web server, and the only way in — port 443, TLS 1.2 or 1.3. |
+| `wordpress` | The website: WordPress on php-fpm.                              |
+| `mariadb`   | The database: posts, pages, users, settings.                    |
 
-| Service     | What it does                                                        |
-| ----------- | ------------------------------------------------------------------- |
-| `nginx`     | The web server. The only way in, on port 443, over TLS 1.2 or 1.3.  |
-| `wordpress` | The website itself: WordPress running on php-fpm.                    |
-| `mariadb`   | The database, holding all posts, pages, users, and settings.         |
-
-Only `nginx` is reachable from outside. `wordpress` and `mariadb` talk to each
-other on a private Docker network and are not exposed to the host.
+Only `nginx` is reachable from outside. The other two talk over a private
+Docker network and are not exposed to the host.
 
 ## Starting and stopping
 
-All commands are run from the project root.
+Run from the project root.
 
-| Command      | Effect                                                                 |
-| ------------ | ---------------------------------------------------------------------- |
-| `make`       | Build the images if needed and start everything in the background.      |
-| `make down`  | Stop and remove the containers. **Data is kept.**                       |
-| `make stop`  | Pause the containers without removing them.                             |
-| `make start` | Start containers that were stopped.                                     |
-| `make re`    | Restart everything from scratch (`down` then `up`).                     |
-| `make clean` | Remove containers, network, and volumes. **The site and database go.**  |
-| `make fclean`| `clean`, plus delete the built images and the data on disk.             |
+| Command       | Effect                                                              |
+| ------------- | ------------------------------------------------------------------- |
+| `make`        | Build if needed, start everything in the background.                  |
+| `make down`   | Stop and remove the containers. **Data is kept.**                     |
+| `make re`     | Restart from scratch (`down` then `up`).                              |
+| `make clean`  | Remove containers, network and volumes. **Site and database go.**     |
+| `make fclean` | `clean`, plus the images and the data on disk.                        |
 
-The first `make` takes a few minutes: it builds three images and installs
-WordPress. Later runs start in seconds.
-
-After `make`, give it about 30 seconds before the site answers — MariaDB
-initialises its database first, and WordPress waits for it.
+The first `make` takes a few minutes — three images are built and WordPress is
+installed. Allow about 30 seconds after it returns before the site answers:
+MariaDB initialises first, and WordPress waits for it.
 
 ## Accessing the website
 
-- Website: **https://ilelmahi.42.fr**
-- Administration panel: **https://ilelmahi.42.fr/wp-admin**
+- Site: **https://ilelmahi.42.fr**
+- Admin panel: **https://ilelmahi.42.fr/wp-admin**
 
-The domain only works if it is in your `/etc/hosts`:
+The domain only resolves if `/etc/hosts` contains:
 
 ```
 127.0.0.1 ilelmahi.42.fr
 ```
 
-Your browser will warn that the connection is not private. That is expected:
-the certificate is self-signed rather than issued by a public authority.
-Choose "Advanced" and continue.
+The browser will warn that the connection is not private. That is expected —
+the certificate is self-signed rather than issued by a public authority. Choose
+"Advanced" and continue.
 
 ## Credentials
 
-There are two WordPress accounts:
+Two WordPress accounts:
 
-| Account    | Role          | Can do                                     |
-| ---------- | ------------- | ------------------------------------------ |
-| `ilelmahi` | administrator | Everything, including settings and plugins |
-| `redouane` | author        | Write and publish their own posts          |
+| Account    | Role          | Can do                                      |
+| ---------- | ------------- | ------------------------------------------- |
+| `ilelmahi` | administrator | Everything, including settings and plugins  |
+| `redouane` | author        | Write and publish their own posts           |
 
-Usernames are set in `srcs/.env`. **Passwords are never stored in the
-repository.** They live in two local files that you create yourself:
-
-| File                          | Holds                                              |
-| ----------------------------- | -------------------------------------------------- |
-| `secrets/credentials.txt`     | `WP_ADMIN_PASSWORD=` and `WP_USER_PASSWORD=`        |
-| `secrets/db_password.txt`     | The database password used by WordPress             |
-| `secrets/db_root_password.txt`| The MariaDB root password                           |
-
-To read the WordPress passwords:
+All usernames and passwords live in **`srcs/.env`**, which is local to your
+machine and never committed. To read them:
 
 ```sh
-cat secrets/credentials.txt
+cat srcs/.env
 ```
 
 To change the administrator password after installation:
@@ -81,68 +65,51 @@ docker exec wordpress wp --allow-root --path=/var/www/html \
 	user update ilelmahi --user_pass='new-password-here'
 ```
 
-Keep these files out of git. They are already covered by `.gitignore`; if you
-add new secret files, add them there too.
+Keep `srcs/.env` out of git. It is already covered by `.gitignore`.
 
 ## Checking that everything is running
 
-Are all three containers up?
-
 ```sh
-make ps
+docker compose -f srcs/docker-compose.yml ps
 ```
 
-Expect three lines, all showing `Up`:
-
-```
-NAME        STATUS
-mariadb     Up 2 minutes
-nginx       Up 2 minutes
-wordpress   Up 2 minutes
-```
-
-Is the site answering?
+Expect three containers, all `Up`. Then:
 
 ```sh
 curl -sk -o /dev/null -w '%{http_code}\n' https://ilelmahi.42.fr
 ```
 
-`200` means the stack is healthy. `502` usually means WordPress is still
-starting or has stopped; `000` means nginx is not reachable at all.
+`200` means healthy. `502` means WordPress is still starting or has stopped.
+`000` means nginx is unreachable.
 
-Is TLS configured correctly? These must fail:
+Nothing should answer on port 80 — this must fail:
 
 ```sh
-curl -I http://ilelmahi.42.fr:80          # nothing listens on port 80
+curl -I --max-time 5 http://ilelmahi.42.fr:80
 ```
 
-Watching the logs, which is the first thing to do when something is wrong:
+Logs, the first place to look when something is wrong:
 
 ```sh
-make logs                  # all services, follow mode, Ctrl-C to quit
-docker logs mariadb        # one service
+docker compose -f srcs/docker-compose.yml logs -f
 docker logs wordpress
-docker logs nginx
 ```
 
 ## If something goes wrong
 
-**The site shows 502 Bad Gateway.** WordPress is not answering nginx. Check
-`docker logs wordpress`. On a first start this is normal for up to a minute
-while it waits for the database.
+**502 Bad Gateway** — WordPress is not answering. Check `docker logs
+wordpress`. Normal for up to a minute on a first start.
 
-**The browser cannot find the site.** The `/etc/hosts` entry is missing. See
-"Accessing the website" above.
+**Browser cannot find the site** — the `/etc/hosts` entry is missing.
 
-**`make` fails saying `srcs/.env` is missing.** You have not created your
-environment file yet — see `DEV_DOC.md`.
+**`make` fails on a missing variable** — `srcs/.env` is absent or incomplete.
+See `DEV_DOC.md`.
 
-**Everything is broken and you do not mind losing the site.** `make fclean`
-followed by `make` rebuilds from nothing.
+**Start over completely** — `make fclean && make`. This deletes the site and
+the database.
 
 ## A note on data
 
-Your posts and settings live in two Docker named volumes, backed by the
-directory set as `DATA_PATH` in `srcs/.env`. They survive `make down` and
-`make re`. They do **not** survive `make clean` or `make fclean`, both of which
-delete the volumes deliberately.
+Posts and settings live in two Docker named volumes, backed by the directory
+set as `DATA_PATH` in `srcs/.env`. They survive `make down` and `make re`. They
+are deliberately destroyed by `make clean` and `make fclean`.

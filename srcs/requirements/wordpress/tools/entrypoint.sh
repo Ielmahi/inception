@@ -2,17 +2,13 @@
 # Install WordPress on first boot, then hand PID 1 to php-fpm.
 set -eu
 
-DB_PASSWORD="$(cat /run/secrets/db_password)"
-WP_ADMIN_PASSWORD="$(grep '^WP_ADMIN_PASSWORD=' /run/secrets/credentials | cut -d= -f2-)"
-WP_USER_PASSWORD="$(grep '^WP_USER_PASSWORD=' /run/secrets/credentials | cut -d= -f2-)"
-
 WP="wp --allow-root --path=/var/www/html"
 
 # MariaDB initialises its data directory on first run, which takes a few
 # seconds. Wait for it, but give up rather than looping forever.
 echo "[wordpress] waiting for mariadb..."
 i=0
-until mariadb -h mariadb -u"$MYSQL_USER" -p"$DB_PASSWORD" -e 'SELECT 1' >/dev/null 2>&1; do
+until mariadb -h mariadb -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e 'SELECT 1' >/dev/null 2>&1; do
 	i=$((i + 1))
 	if [ "$i" -ge 60 ]; then
 		echo "[wordpress] mariadb unreachable after 60 attempts, aborting." >&2
@@ -31,7 +27,7 @@ if [ ! -f /var/www/html/wp-config.php ]; then
 	$WP config create \
 		--dbname="$MYSQL_DATABASE" \
 		--dbuser="$MYSQL_USER" \
-		--dbpass="$DB_PASSWORD" \
+		--dbpass="$MYSQL_PASSWORD" \
 		--dbhost=mariadb:3306
 
 	$WP core install \

@@ -12,10 +12,8 @@ COPY tools/init.sh /usr/local/bin/init.sh
 # the database already exists and skip the bootstrap. Start from empty.
 RUN rm -rf /var/lib/mysql/*
 
-RUN chmod +x /usr/local/bin/init.sh \
-	&& mkdir -p /var/run/mysqld \
-	&& chown -R mysql:mysql /var/run/mysqld /var/lib/mysql
-
-EXPOSE 3306
+# Note: /var/lib/mysql is deliberately NOT prepared here. It is a volume, so the
+# mount would hide anything written at build time — init.sh does it at runtime.
+RUN chmod +x /usr/local/bin/init.sh
 
 ENTRYPOINT ["/usr/local/bin/init.sh"]

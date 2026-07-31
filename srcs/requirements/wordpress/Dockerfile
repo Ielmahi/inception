@@ -5,10 +5,7 @@ RUN apt-get update \
 		php8.2-fpm \
 		php8.2-mysql \
 		php8.2-curl \
-		php8.2-gd \
 		php8.2-mbstring \
-		php8.2-xml \
-		php8.2-zip \
 		mariadb-client \
 		curl \
 		ca-certificates \
@@ -27,7 +24,5 @@ RUN chmod +x /usr/local/bin/entrypoint.sh \
 	&& chown -R www-data:www-data /var/www/html
 
 WORKDIR /var/www/html
-
-EXPOSE 9000
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
