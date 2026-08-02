@@ -4,9 +4,17 @@
 
 ## Description
 
-A small web infrastructure built from scratch with Docker: three services, each
+A small web infrastructure built from scratch with Docker: eight services, each
 in its own container, each built from a Dockerfile written for this project.
-Only the Debian base image is pulled from DockerHub.
+
+No ready-made image is pulled: `debian:bookworm` is the only thing that comes
+from DockerHub, and every service is installed on top of it from Debian's own
+packages. Three components are not packaged by Debian and are fetched during
+the build from their upstream release pages instead — wp-cli (`wp-cli.phar`),
+Adminer (a single `adminer.php`), and the Portainer release tarball. WordPress
+core itself is downloaded by wp-cli at first boot, into its volume.
+
+**Mandatory part**
 
 | Service     | Contents                            | Listens on            |
 | ----------- | ----------------------------------- | --------------------- |
@@ -14,14 +22,37 @@ Only the Debian base image is pulled from DockerHub.
 | `wordpress` | WordPress + php-fpm 8.2, no nginx   | `wordpress:9000`, internal |
 | `mariadb`   | MariaDB 10.11, no nginx             | `mariadb:3306`, internal |
 
-They share a private bridge network, `inception`. NGINX is the single entry
-point and the only container publishing a port. Two named volumes hold the
-database and the site files, so data outlives the containers.
+**Bonus part**
+
+| Service       | Contents                                  | Listens on             |
+| ------------- | ----------------------------------------- | ---------------------- |
+| `redis`       | Redis, object cache for WordPress         | `redis:6379`, internal |
+| `ftp`         | vsftpd, rooted in the WordPress volume    | host port **21** (+ passive 21000–21010) |
+| `adminer`     | Adminer 4.8.1 on PHP's built-in server    | host port **8081**     |
+| `static_site` | A plain HTML page on its own NGINX, no PHP | host port **8080**    |
+| `portainer`   | Portainer CE 2.21.4, container monitoring | host port **9000**     |
+
+`portainer` is the free-choice service. It gives a live view of the whole
+stack — container state, resource use, logs, volumes — which is exactly what
+this project is about; the subject explicitly allows opening extra ports for
+bonus services.
+
+All eight share a private bridge network, `inception`. NGINX is the only way
+into the *mandatory* infrastructure, and 443 is the only port it publishes;
+`mariadb`, `wordpress` and `redis` publish nothing at all. Three named volumes
+hold the database, the site files and Portainer's state, so data outlives the
+containers.
 
 ```
 browser ──HTTPS:443──▶ nginx ──FastCGI:9000──▶ wordpress ──SQL:3306──▶ mariadb
-                         │                         │                      │
-                         └──── wordpress volume ───┘              mariadb volume
+                         │                         │  │                   │
+                         │                         │  └──cache:6379──▶ redis
+                         └──── wordpress volume ───┤                      │
+                                                   │              mariadb volume
+                        ftp:21 ───────────────────┘
+
+    adminer:8081 ──SQL──▶ mariadb        static_site:8080 (standalone)
+    portainer:9000 ──▶ /var/run/docker.sock
 ```
 
 ## Instructions
@@ -38,6 +69,10 @@ make
 
 Then open <https://ilelmahi.42.fr>. The certificate is self-signed, so the
 browser warns; that is expected.
+
+The bonus services are reachable at <http://localhost:8080> (static site),
+<http://localhost:8081> (Adminer), <http://localhost:9000> (Portainer) and
+`ftp://localhost` on port 21.
 
 `srcs/.env` is not in the repository and must be recreated after cloning.
 
@@ -76,6 +111,34 @@ start, not for MariaDB to accept connections, so WordPress polls. The loop
 gives up after 60 attempts: a container that exits is visible and gets
 restarted, one that hangs silently is not.
 
+### Design choices in the bonus services
+
+**Redis is a cache, not a database.** Its config sets `save ""` and
+`appendonly no`, so nothing is ever written to disk and the container needs no
+volume: if Redis dies, WordPress simply rebuilds the cache from MariaDB. The
+memory is capped at 256 MB with `allkeys-lru`, so a full cache evicts the
+least-recently-used keys instead of refusing writes.
+
+**The FTP account shares www-data's uid.** `/var/www/html` is one volume
+mounted into three containers, and WordPress owns it as `www-data` with mode
+755. An FTP account with a uid of its own can list that tree but cannot write
+to it — vsftpd answers `553 Could not create file`. Creating the account with
+`useradd -o -u $(id -u www-data)` makes it the owner rather than a stranger, so
+uploads land as files php-fpm can serve. The login name stays distinct, which
+is what vsftpd's userlist and PAM actually match on.
+
+**The static site has no interpreter at all.** The subject excludes PHP, so
+that container installs nginx and nothing else — there is no `php` binary in
+the image. It is the smallest demonstration that a container only needs to hold
+the one thing its service does.
+
+**Portainer mounts the Docker socket.** That is what lets it show the live
+state of the other containers, and it is also the honest cost of the free-choice
+service: a container holding `/var/run/docker.sock` can control the daemon, so
+it is effectively root on the host. Acceptable for a local monitoring dashboard
+on a throwaway VM, and the reason it publishes only to a port the evaluator
+opens deliberately — not something to do on a public machine.
+
 ### Virtual Machines vs Docker
 
 A VM runs a full guest kernel on emulated hardware provided by a hypervisor. A
@@ -87,7 +150,7 @@ So a VM boots in tens of seconds and costs a whole OS, while a container starts
 in milliseconds and costs only its own files. The trade-off is the boundary: a
 hypervisor enforces the VM's isolation and can run any OS, whereas containers
 all share one kernel, so a kernel-level escape reaches the host. Containers fit
-here because the three services want the same kernel and differ only in
+here because all eight services want the same kernel and differ only in
 userspace, and because an image is a reproducible build artifact.
 
 ### Secrets vs Environment Variables
@@ -153,6 +216,13 @@ An AI assistant (Claude) was used to:
   `TLSv1.1` at `http` level, which had to be overridden rather than shadowed.
 - Identify that a `chown` on a volume path in a Dockerfile is dead code, since
   the mount hides the image layer — the cause of a latent Linux-only failure.
+- Re-run the whole test plan on the Linux VM after the stack had been developed
+  on macOS, which surfaced three defects Docker Desktop had been hiding. Two
+  were uid problems: FTP uploads failed with `553` because the FTP account did
+  not share `www-data`'s uid, and `make fclean` silently deleted nothing because
+  the host user cannot remove trees owned by `mysql` and `www-data` — the `-`
+  prefix on the `rm` was swallowing the error. The third was cosmetic: the nginx
+  package's placeholder page was being seeded into the WordPress volume.
 - Draft this documentation.
 
 Three testing results were misleading and are worth recording. A TLS check

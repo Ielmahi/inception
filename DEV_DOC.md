@@ -36,10 +36,14 @@ WP_ADMIN_EMAIL=ilelmahi@student.42.fr
 WP_USER=redouane
 WP_USER_EMAIL=redouane@student.42.fr
 
-DB_PASSWORD=...
-DB_ROOT_PASSWORD=...
+MYSQL_PASSWORD=...
+MYSQL_ROOT_PASSWORD=...
 WP_ADMIN_PASSWORD=...
 WP_USER_PASSWORD=...
+
+# Bonus: the FTP account, whose home is the WordPress volume.
+FTP_USER=ftpuser
+FTP_PASSWORD=...
 ```
 
 Every variable is required, and every password must actually be filled in — an
@@ -62,9 +66,18 @@ inception/
     ├── docker-compose.yml
     └── requirements/
         ├── mariadb/    Dockerfile, conf/50-server.cnf, tools/init.sh
-        ├── nginx/      Dockerfile, conf/default.conf,  tools/entrypoint.sh
-        └── wordpress/  Dockerfile, conf/www.conf,      tools/entrypoint.sh
+        ├── nginx/      Dockerfile, conf/default.conf
+        ├── wordpress/  Dockerfile, conf/www.conf,      tools/entrypoint.sh
+        └── bonus/
+            ├── redis/        Dockerfile, conf/redis.conf
+            ├── ftp/          Dockerfile, conf/vsftpd.conf, tools/entrypoint.sh
+            ├── adminer/      Dockerfile
+            ├── static_site/  Dockerfile, conf/static.conf, site/index.html
+            └── portainer/    Dockerfile
 ```
+
+`nginx` has no entrypoint script: everything it needs is baked at build time,
+so `CMD ["nginx", "-g", "daemon off;"]` is enough.
 
 ## Build and launch
 
@@ -77,7 +90,7 @@ inception/
 | `down`   | Remove containers and network, keep volumes                   |
 | `re`     | `down` then `up`                                              |
 | `clean`  | `down --volumes --remove-orphans`                             |
-| `fclean` | `clean`, remove the three images, delete the data on disk     |
+| `fclean` | `clean`, remove all eight images, delete the data on disk      |
 
 Editing a config file changes nothing until you rebuild — containers run from
 the built image. Use `make re`.
@@ -93,8 +106,8 @@ docker exec nginx cat /proc/1/comm        # -> nginx
 docker exec wordpress cat /proc/1/comm    # -> php-fpm8.2
 docker exec mariadb cat /proc/1/comm      # -> mysqld
 
-# Database
-docker exec -it mariadb mariadb -u root -p"$DB_ROOT_PASSWORD"
+# Database — the password comes from srcs/.env, so source it first
+docker exec -it mariadb mariadb -u root -p"$(grep '^MYSQL_ROOT_PASSWORD=' srcs/.env | cut -d= -f2-)"
 
 # WordPress
 docker exec wordpress wp --allow-root --path=/var/www/html user list
@@ -109,9 +122,12 @@ docker volume ls
 | ---------------- | ----------------- | ---------------------- | ------------------------------- |
 | `srcs_mariadb`   | `/var/lib/mysql`  | `$DATA_PATH/mariadb`   | The database                    |
 | `srcs_wordpress` | `/var/www/html`   | `$DATA_PATH/wordpress` | Core, themes, uploads           |
+| `srcs_portainer` | `/data`           | `$DATA_PATH/portainer` | Portainer's users and settings  |
 
-`srcs_wordpress` is mounted into **both** `wordpress` and `nginx`: php-fpm
-executes the PHP, nginx serves the static files from the same tree.
+`srcs_wordpress` is mounted into **three** containers: php-fpm executes the
+PHP, nginx serves the static files from the same tree, and `ftp` exposes it as
+the FTP user's home. That shared mount is why the FTP account is created with
+`www-data`'s uid — it has to be able to write files that php-fpm then owns.
 
 The volumes survive `make down`, `make re` and a reboot. `make clean` and
 `make fclean` destroy them.
@@ -137,8 +153,8 @@ setup, so the database and its user were never created. Hence
 ## Verifying a change
 
 ```sh
-docker compose -f srcs/docker-compose.yml ps        # 3 Up
-docker volume ls | grep srcs                        # 2 volumes
+docker compose -f srcs/docker-compose.yml ps        # 8 Up
+docker volume ls | grep srcs                        # 3 volumes
 curl -sk -o /dev/null -w '%{http_code}\n' https://ilelmahi.42.fr   # 200
 curl -I --max-time 5 http://ilelmahi.42.fr:80                      # must fail
 ```

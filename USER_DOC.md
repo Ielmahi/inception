@@ -8,8 +8,20 @@
 | `wordpress` | The website: WordPress on php-fpm.                              |
 | `mariadb`   | The database: posts, pages, users, settings.                    |
 
-Only `nginx` is reachable from outside. The other two talk over a private
-Docker network and are not exposed to the host.
+Plus five extra services:
+
+| Service       | Job                                                     | Where            |
+| ------------- | ------------------------------------------------------- | ---------------- |
+| `redis`       | Caches WordPress queries so pages load without hitting the database every time. | internal only |
+| `ftp`         | Upload and download the website's files directly.       | `ftp://localhost` (port 21) |
+| `adminer`     | A web interface for the database.                       | <http://localhost:8081> |
+| `static_site` | A plain HTML page, served by its own web server.        | <http://localhost:8080> |
+| `portainer`   | A dashboard showing every container, its logs and usage. | <http://localhost:9000> |
+
+The website itself is reachable only through `nginx` on port 443. `wordpress`,
+`mariadb` and `redis` publish nothing to the host at all — they talk over a
+private Docker network. The four bonus services with a host port are extra
+tools, not another way into the website.
 
 ## Starting and stopping
 
@@ -23,7 +35,7 @@ Run from the project root.
 | `make clean`  | Remove containers, network and volumes. **Site and database go.**     |
 | `make fclean` | `clean`, plus the images and the data on disk.                        |
 
-The first `make` takes a few minutes — three images are built and WordPress is
+The first `make` takes a few minutes — eight images are built and WordPress is
 installed. Allow about 30 seconds after it returns before the site answers:
 MariaDB initialises first, and WordPress waits for it.
 
@@ -51,6 +63,14 @@ Two WordPress accounts:
 | `ilelmahi` | administrator | Everything, including settings and plugins  |
 | `redouane` | author        | Write and publish their own posts           |
 
+Three more accounts for the extra services:
+
+| Account              | Used for                                                    |
+| -------------------- | ----------------------------------------------------------- |
+| `FTP_USER`           | Logging in to the FTP server. It lands directly in the website's files. |
+| `MYSQL_USER`         | Logging in to Adminer — server `mariadb`, database `wordpress`. |
+| *(set on first use)* | Portainer asks you to create its admin account the first time you open it. |
+
 All usernames and passwords live in **`srcs/.env`**, which is local to your
 machine and never committed. To read them:
 
@@ -73,7 +93,7 @@ Keep `srcs/.env` out of git. It is already covered by `.gitignore`.
 docker compose -f srcs/docker-compose.yml ps
 ```
 
-Expect three containers, all `Up`. Then:
+Expect eight containers, all `Up`. Then:
 
 ```sh
 curl -sk -o /dev/null -w '%{http_code}\n' https://ilelmahi.42.fr
@@ -86,6 +106,12 @@ Nothing should answer on port 80 — this must fail:
 
 ```sh
 curl -I --max-time 5 http://ilelmahi.42.fr:80
+```
+
+And the extra services should all answer:
+
+```sh
+for p in 8080 8081 9000; do curl -s -o /dev/null -w "$p -> %{http_code}\n" http://localhost:$p/; done
 ```
 
 Logs, the first place to look when something is wrong:
@@ -110,6 +136,7 @@ the database.
 
 ## A note on data
 
-Posts and settings live in two Docker named volumes, backed by the directory
+Posts and settings live in three Docker named volumes (database, website files,
+and Portainer's own settings), backed by the directory
 set as `DATA_PATH` in `srcs/.env`. They survive `make down` and `make re`. They
 are deliberately destroyed by `make clean` and `make fclean`.

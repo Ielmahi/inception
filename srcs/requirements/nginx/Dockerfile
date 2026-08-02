@@ -9,6 +9,11 @@ RUN apt-get update \
 # Debian ships an enabled default vhost on port 80; the subject allows 443 only.
 RUN rm -f /etc/nginx/sites-enabled/default
 
+# The package also drops a placeholder page in /var/www/html. That path is the
+# WordPress volume, and Docker seeds an empty named volume from the image, so
+# the placeholder would end up sitting next to the real site.
+RUN rm -rf /var/www/html/*
+
 # Debian's nginx.conf permits TLSv1 and TLSv1.1 at http level.
 RUN sed -i 's/^\(\s*\)ssl_protocols .*/\1ssl_protocols TLSv1.2 TLSv1.3;/' /etc/nginx/nginx.conf
 
