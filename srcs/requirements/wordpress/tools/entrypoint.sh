@@ -43,6 +43,14 @@ if [ ! -f /var/www/html/wp-config.php ]; then
 		--role=author \
 		--user_pass="$WP_USER_PASSWORD"
 
+	# Bonus: object cache in redis instead of the database.
+	# No --raw here: the host must be written as a quoted string. With --raw it
+	# becomes a bare PHP constant and every page fatals.
+	$WP config set WP_REDIS_HOST redis
+	$WP config set WP_REDIS_PORT 6379 --raw
+	$WP plugin install redis-cache --activate
+	$WP redis enable
+
 	chown -R www-data:www-data /var/www/html
 	echo "[wordpress] installation done."
 else

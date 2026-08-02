@@ -23,6 +23,7 @@ services:
     restart: always
     depends_on:
       - mariadb
+      - redis
     networks:
       - inception
     volumes:
@@ -59,6 +60,69 @@ services:
     ports:
       - "443:443"
 
+  # ---------------------------------------------------------------- bonus ---
+
+  redis:
+    build: ./requirements/bonus/redis
+    image: redis
+    container_name: redis
+    restart: always
+    networks:
+      - inception
+    expose:
+      - "6379"
+
+  adminer:
+    build: ./requirements/bonus/adminer
+    image: adminer
+    container_name: adminer
+    restart: always
+    depends_on:
+      - mariadb
+    networks:
+      - inception
+    ports:
+      - "8081:8080"
+
+  static_site:
+    build: ./requirements/bonus/static_site
+    image: static_site
+    container_name: static_site
+    restart: always
+    networks:
+      - inception
+    ports:
+      - "8080:8080"
+
+  ftp:
+    build: ./requirements/bonus/ftp
+    image: ftp
+    container_name: ftp
+    restart: always
+    networks:
+      - inception
+    volumes:
+      - wordpress:/var/www/html
+    environment:
+      FTP_USER: ${FTP_USER}
+      FTP_PASSWORD: ${FTP_PASSWORD}
+    ports:
+      - "21:21"
+      - "21000-21010:21000-21010"
+
+  portainer:
+    build: ./requirements/bonus/portainer
+    image: portainer
+    container_name: portainer
+    restart: always
+    networks:
+      - inception
+    volumes:
+      - portainer:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "9000:9000"
+
 networks:
   inception:
     driver: bridge
@@ -78,3 +142,9 @@ volumes:
       type: none
       o: bind
       device: ${DATA_PATH}/wordpress
+  portainer:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_PATH}/portainer

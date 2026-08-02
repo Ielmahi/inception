@@ -6,6 +6,7 @@ RUN apt-get update \
 		php8.2-mysql \
 		php8.2-curl \
 		php8.2-mbstring \
+		php8.2-redis \
 		mariadb-client \
 		curl \
 		ca-certificates \
